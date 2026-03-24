@@ -16,11 +16,11 @@ React Frontend (live updates)
 
 ## User Roles
 
-| Role     | Access                                    |
-|----------|-------------------------------------------|
-| Admin    | Full system control, user management      |
-| Security | Gate operations, plate scanning            |
-| Tenant   | Vehicle registration, guest pass management|
+| Role     | Access                                      |
+| -------- | ------------------------------------------- |
+| Admin    | Full system control, user management        |
+| Security | Gate operations, plate scanning             |
+| Tenant   | Vehicle registration, guest pass management |
 
 ## Quick Start
 
@@ -52,9 +52,20 @@ npm start
 
 ### 3. Test Credentials
 
-| User       | Password      | Role     |
-|------------|---------------|----------|
-| admin      | admin123      | Admin    |
-| security1  | security123   | Security |
-| tenant1    | tenant123     | Tenant   |
+| User      | Password    | Role     |
+| --------- | ----------- | -------- |
+| admin     | admin123    | Admin    |
+| security1 | security123 | Security |
+| tenant1   | tenant123   | Tenant   |
 
+in flutter app
+cd anpr_app
+flutter pub get
+flutter devices
+
+Open a new terminal (keep this one open the whole time you use the app):
+
+adb reverse tcp:8000 tcp:8000
+flutter run
+
+python manage.py runserver 0.0.0.0:8000
