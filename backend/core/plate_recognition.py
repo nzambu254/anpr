@@ -15,8 +15,16 @@ import re
 import cv2
 import numpy as np
 import pytesseract
+import sys
+import platform
 
-pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+# Auto-detect Tesseract path based on OS
+if platform.system() == 'Windows':
+    pytesseract.pytesseract.tesseract_cmd = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+elif platform.system() == 'Darwin':  # macOS
+    pytesseract.pytesseract.tesseract_cmd = '/usr/local/bin/tesseract'
+else:  # Linux
+    pytesseract.pytesseract.tesseract_cmd = '/usr/bin/tesseract'
 
 # ── Kenyan plate patterns ────────────────────────────────────────────
 KENYAN_PATTERNS = [
@@ -87,9 +95,50 @@ def find_plate_regions(img, max_candidates=3):
     return top
 
 
-# ── Preprocessing (3 fast strategies) ────────────────────────────────
+# ── Enhanced Preprocessing for Kenyan Plates ────────────────────────────────
+
+def preprocess_plate_for_ocr(plate_img):
+    """Enhanced preprocessing specifically for Kenyan plates"""
+    
+    # Convert to grayscale if needed
+    if len(plate_img.shape) == 3:
+        gray = cv2.cvtColor(plate_img, cv2.COLOR_BGR2GRAY)
+    else:
+        gray = plate_img.copy()
+    
+    # Resize to improve OCR (Kenyan plates are often small)
+    height, width = gray.shape
+    if height < 50:
+        scale = 80 / height
+        new_width = int(width * scale)
+        gray = cv2.resize(gray, (new_width, 80), interpolation=cv2.INTER_CUBIC)
+    
+    # Apply multiple preprocessing techniques
+    processed_images = []
+    
+    # 1. Original grayscale
+    processed_images.append(gray)
+    
+    # 2. CLAHE (Contrast Limited Adaptive Histogram Equalization)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8,8))
+    clahe_img = clahe.apply(gray)
+    processed_images.append(clahe_img)
+    
+    # 3. Bilateral filter + threshold
+    bilateral = cv2.bilateralFilter(gray, 9, 75, 75)
+    _, thresh = cv2.threshold(bilateral, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    processed_images.append(thresh)
+    
+    # 4. Adaptive threshold
+    adaptive = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
+                                     cv2.THRESH_BINARY, 11, 2)
+    processed_images.append(adaptive)
+    
+    return processed_images
+
 
 def preprocess(img):
+    """Legacy preprocessing for backward compatibility"""
     if len(img.shape) == 3:
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         has_colour = True
@@ -238,20 +287,51 @@ def format_plate(plate):
 # =====================================================================
 
 def extract_plate_text(image_bytes: bytes) -> dict:
+    """Enhanced plate extraction with better error handling"""
     try:
         nparr = np.frombuffer(image_bytes, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        
         if img is None:
             return _fail("Could not decode image.")
-
+        
+        # Try multiple plate regions
         candidates = find_plate_regions(img, max_candidates=3)
         all_results = []
-
+        
         for crop, aspect in candidates:
+            # Get multiple preprocessed versions
+            preprocessed_images = preprocess_plate_for_ocr(crop)
+            
+            for processed in preprocessed_images:
+                # Try different PSM modes
+                for psm in [7, 8, 13]:  # 7=single line, 8=word, 13=raw line
+                    try:
+                        config = f'--oem 3 --psm {psm} -c tessedit_char_whitelist={WHITELIST}'
+                        text = pytesseract.image_to_string(processed, config=config).strip()
+                        if text:
+                            cleaned = re.sub(r'[^A-Z0-9]', '', text.upper())
+                            if len(cleaned) >= 4:
+                                # Calculate confidence based on text length and pattern match
+                                conf = 50
+                                if is_valid_kenyan(cleaned):
+                                    conf = 95
+                                elif len(cleaned) >= 6:
+                                    conf = 70
+                                
+                                all_results.append({"plate": cleaned, "score": conf, "raw": text, "conf": conf})
+                                
+                                # Early exit if we found a valid Kenyan plate
+                                if is_valid_kenyan(cleaned) and conf > 80:
+                                    return _success(cleaned, text, conf, conf)
+                    except Exception as e:
+                        print(f"OCR error: {e}")
+                        continue
+            
+            # Legacy OCR methods for compatibility
             bins = preprocess(crop)
-
             for binary in bins:
-                # Single-line OCR (1 call)
+                # Single-line OCR
                 text, conf = ocr_fast(binary, psm=7)
                 if text and len(text) >= 4:
                     fixed, score = fix_plate(text)
@@ -260,7 +340,7 @@ def extract_plate_text(image_bytes: bytes) -> dict:
                     if is_valid_kenyan(fixed) and conf > 50:
                         return _success(fixed, text, conf, total)
 
-                # Block OCR (1 call — handles multi-line)
+                # Block OCR
                 block_text = ocr_block(binary)
                 if block_text and len(block_text) >= 4:
                     fixed_b, score_b = fix_plate(block_text)
@@ -278,10 +358,10 @@ def extract_plate_text(image_bytes: bytes) -> dict:
                     all_results.append({"plate": fixed_2, "score": total_2, "raw": two_text, "conf": 0})
                     if is_valid_kenyan(fixed_2):
                         return _success(fixed_2, two_text, 0, total_2)
-
+        
         if not all_results:
-            return _fail("No text detected. Try a clearer photo.")
-
+            return _fail("No text detected. Try a clearer photo with better lighting.")
+        
         all_results.sort(key=lambda x: x["score"], reverse=True)
         best = all_results[0]
         return _success(best["plate"], best["raw"], best.get("conf", 0), best["score"])

@@ -66,6 +66,51 @@ flutter devices
 Open a new terminal (keep this one open the whole time you use the app):
 
 adb reverse tcp:8000 tcp:8000
+verify the turnnel
+adb reverse --list
+
+if it does not show
+
+# Kill the ADB server
+
+adb kill-server
+
+# Start ADB server
+
+adb start-server
+
+# Verify your device is connected
+
+adb devices
+
+# Should show your device as "device" (not "unauthorized")
+
+# Now set up the reverse tunnel
+
+adb reverse tcp:8000 tcp:8000
+
+# Verify it worked
+
+adb reverse --list
+
+# Should now show: tcp:8000 tcp:8000
+
+if you have an emulator which i think you dont use this
+
+# Set up reverse tunnel on your physical device
+
+adb -s R92Y70NKPQT reverse tcp:8000 tcp:8000
+
+# Verify it worked
+
+adb -s R92Y70NKPQT reverse --list
+
+# Should now show: tcp:8000 tcp:8000
+
+# Check that your device is still there
+
+adb -s R92Y70NKPQT devices
+
 flutter run
 
 python manage.py runserver 0.0.0.0:8000
